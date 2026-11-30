@@ -106,7 +106,7 @@
     color:var(--text-muted); cursor:pointer;
   }
   .card-tools button:hover{ color:var(--text); border-color:var(--accent-2); }
-  .calc-card h2{ padding-right:150px; }
+  .calc-card h2{ padding-right:250px; }
 
   .recent{ display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin-bottom:14px; }
   .recent .lbl{ font-size:0.7rem; font-weight:700; text-transform:uppercase; letter-spacing:0.03em; color:var(--label-accent); margin-right:4px; }
@@ -116,6 +116,23 @@
   }
   .recent button:hover{ border-color:var(--accent); }
 
+  .fav-top{ display:flex; justify-content:space-between; align-items:flex-start; gap:10px; margin-bottom:12px; flex-wrap:wrap; }
+  .fav-top .recent{ margin-bottom:0; flex:1; }
+  .fav-edit-btn, .fav-panel button, .fav-bar button{
+    font-family:inherit; font-size:0.72rem; font-weight:700; text-transform:uppercase; letter-spacing:0.03em;
+    padding:6px 12px; border-radius:999px; border:1px solid var(--border-strong); background:var(--card-2);
+    color:var(--text); cursor:pointer;
+  }
+  .fav-edit-btn:hover, .fav-panel button:hover, .fav-bar button:hover{ border-color:var(--accent-2); }
+  #favWrap #favPanel{ display:none; }
+  #favWrap.editing #favPanel{ display:block; }
+  .fav-panel{ display:flex; gap:8px; flex-wrap:wrap; align-items:center; background:var(--card); border:1px dashed var(--border-strong); border-radius:var(--radius); padding:10px; margin-bottom:14px; }
+  .fav-panel select{ flex:1; min-width:200px; }
+  .fav-item{ min-width:0; }
+  .fav-bar{ display:none; align-items:center; gap:6px; margin-bottom:6px; }
+  #favWrap.editing .fav-bar{ display:flex; }
+  .fav-bar .fav-title{ flex:1; font-size:0.78rem; font-weight:700; color:var(--label-accent); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .fav-empty{ color:var(--text-muted); font-size:0.9rem; text-align:center; padding:30px 10px; }
   .hint{ font-size:0.72rem; color:var(--text-muted); margin:-8px 0 14px; line-height:1.4; }
   .note{ font-size:0.75rem; color:var(--text-muted); margin:12px 0 0; line-height:1.4; border-top:1px dashed var(--border); padding-top:10px; }
   .status{ display:inline-block; font-size:0.72rem; font-weight:800; text-transform:uppercase; letter-spacing:0.03em; padding:3px 10px; border-radius:999px; }
@@ -650,28 +667,6 @@ CALCS.pricingTools = {
   }
 };
 CALC_KEYWORDS.pricingTools = "discount percentage gross profit reverse subtotal meet in the middle multi-item";
-
-/* ---------- FAVORITES: consolidated quick-access page ---------- */
-CALCS.favorites = {
-  name: "Favorites",
-  render: () => `
-    <div class="recent" id="recentBar"></div>
-    <div class="favorites-grid">
-      ${CALCS.salesTaxAdjustment.render()}
-      ${CALCS.discountPercentage.render()}
-      ${CALCS.reverseMIM.render().replace(/<hr class="divider">/g, "")}
-      ${CALCS.discountAllocator.render()}
-      ${CALCS.grossProfit.render()}
-    </div>
-  `,
-  init: () => {
-    CALCS.salesTaxAdjustment.init();
-    CALCS.discountPercentage.init();
-    CALCS.reverseMIM.init();
-    CALCS.discountAllocator.init();
-    CALCS.grossProfit.init();
-  }
-};
 
 /* ---------- FINANCING ---------- */
 CALCS.financingPayment = {
@@ -1212,6 +1207,7 @@ CALCS.wirelessMics = {
     function intermod(){
       const f1 = num("im_f1"), f2 = num("im_f2"), f3 = num("im_f3");
       const out = document.getElementById("im_out");
+      if(!out) return;
       if(f1 <= 0 || f2 <= 0){ out.innerHTML = `<div class="out-box na"><div class="label">Intermod</div><div class="value">Enter two frequencies</div></div>`; return; }
       const rows = [
         ["2nd","F2 − F1", f2-f1], ["2nd","F1 + F2", f1+f2], ["2nd","2 × F1", 2*f1], ["2nd","2 × F2", 2*f2],
@@ -1978,6 +1974,140 @@ CALCS.wattsVoltsAmps = {
 
 </script>
 <script>
+/* ================= FAVORITES: user-editable list of individual cards ================= */
+/* A favorite is one calculator card, identified as "<calculator id>:<card index>". */
+
+const FAV_LEAVES = ["dealBuilder","salesTaxAdjustment","discountPercentage","grossProfit","discountAllocator","reverseMIM",
+  "financingPayment","threeEqualPayments","sixMonthPayment","commission",
+  "ceilingSpeakerNeeds","splAtDistance","splAttenuation","requiredWattageSPL","maxSPLToSensitivity","speakerWiring","wavelengthSpeed","wirelessMics",
+  "basicLightingCoverage","circuitLoad","lightingCheatsheet",
+  "rackSpace","unitConverter","dbConverter","audioLevels","wattsVoltsAmps"];
+const FAV_PARENT = { discountPercentage:"pricingTools", grossProfit:"pricingTools", discountAllocator:"pricingTools", reverseMIM:"pricingTools",
+  financingPayment:"financing", threeEqualPayments:"financing", sixMonthPayment:"financing",
+  splAtDistance:"splPower", splAttenuation:"splPower", requiredWattageSPL:"splPower", maxSPLToSensitivity:"splPower" };
+const FAV_DEFAULT = ["salesTaxAdjustment:0","discountPercentage:0","reverseMIM:0","reverseMIM:1","reverseMIM:2","discountAllocator:0","grossProfit:0"];
+
+let favEditing = false;
+let FAV_CATALOG = null;
+
+function favCardsOf(host){
+  const t = document.createElement("div");
+  t.innerHTML = CALCS[host].render();
+  return Array.prototype.slice.call(t.querySelectorAll(".calc-card"));
+}
+function favCatalog(){
+  if(FAV_CATALOG) return FAV_CATALOG;
+  const byId = {}, byTitle = {}, list = [];
+  FAV_LEAVES.forEach(host => {
+    const sec = findSection(host) || findSection(FAV_PARENT[host]);
+    favCardsOf(host).forEach((card, i) => {
+      const h = card.querySelector("h2");
+      const title = h ? h.textContent.trim() : CALCS[host].name;
+      const entry = { id: host + ":" + i, host, idx: i, title, section: sec ? sec.title : "Other" };
+      byId[entry.id] = entry; byTitle[title] = entry; list.push(entry);
+    });
+  });
+  FAV_CATALOG = { byId, byTitle, list };
+  return FAV_CATALOG;
+}
+function getFavs(){
+  const cat = favCatalog();
+  try{
+    const raw = lsGet("toolkitFavs", null);
+    const arr = raw === null ? FAV_DEFAULT : JSON.parse(raw);
+    return Array.isArray(arr) ? arr.filter(id => cat.byId[id]) : FAV_DEFAULT.slice();
+  }catch(e){ return FAV_DEFAULT.slice(); }
+}
+function saveFavs(ids){ lsSet("toolkitFavs", JSON.stringify(ids)); }
+function favIdForTitle(title){ const e = favCatalog().byTitle[title]; return e ? e.id : null; }
+function favToggle(id){
+  const favs = getFavs();
+  const i = favs.indexOf(id);
+  if(i === -1) favs.push(id); else favs.splice(i, 1);
+  saveFavs(favs);
+  return i === -1;
+}
+
+function favItemHtml(id){
+  const e = favCatalog().byId[id];
+  const card = favCardsOf(e.host)[e.idx];
+  if(!card) return "";
+  return `<div class="fav-item" data-fav="${id}">
+    <div class="fav-bar"><span class="fav-title">${esc(e.title)}</span>
+      <button type="button" data-fav-act="up" title="Move earlier">▲</button>
+      <button type="button" data-fav-act="down" title="Move later">▼</button>
+      <button type="button" data-fav-act="remove" title="Remove from Favorites">Remove</button></div>
+    ${card.outerHTML}</div>`;
+}
+function favPanelHtml(){
+  const cat = favCatalog(), have = getFavs();
+  const groups = {};
+  cat.list.filter(e => have.indexOf(e.id) === -1).forEach(e => { (groups[e.section] = groups[e.section] || []).push(e); });
+  const opts = Object.keys(groups).map(sec =>
+    `<optgroup label="${esc(sec)}">${groups[sec].map(e => `<option value="${e.id}">${esc(e.title)}</option>`).join("")}</optgroup>`).join("");
+  return `<div class="fav-panel">
+    <select id="favAddSel" aria-label="Card to add">${opts || '<option value="">All cards are already favorites</option>'}</select>
+    <button type="button" id="favAddBtn">Add card</button>
+    <button type="button" id="favResetBtn">Reset to defaults</button>
+  </div>`;
+}
+
+CALCS.favorites = {
+  name: "Favorites",
+  render: () => {
+    const favs = getFavs();
+    return `
+    <div class="fav-top">
+      <div class="recent" id="recentBar"></div>
+      <button type="button" class="fav-edit-btn" id="favEditBtn">${favEditing ? "Done" : "Edit favorites"}</button>
+    </div>
+    <div id="favWrap" class="${favEditing ? "editing" : ""}">
+      <div id="favPanel">${favPanelHtml()}</div>
+      <div class="favorites-grid" id="favGrid">${favs.map(favItemHtml).join("")}</div>
+      <p class="fav-empty" id="favEmpty" ${favs.length ? "hidden" : ""}>No favorites yet. Tap "Edit favorites" to add cards, or tap the ☆ on any calculator card.</p>
+    </div>`;
+  },
+  init: () => {
+    const hosts = [];
+    getFavs().forEach(id => { const h = favCatalog().byId[id].host; if(hosts.indexOf(h) === -1) hosts.push(h); });
+    hosts.forEach(h => { try{ CALCS[h].init(); }catch(e){ /* card not on page; ignore */ } });
+
+    const wrap = document.getElementById("favWrap"), grid = document.getElementById("favGrid");
+    const syncEmpty = () => { document.getElementById("favEmpty").hidden = grid.querySelectorAll(".fav-item").length > 0; };
+    const saveFromDom = () => saveFavs(Array.prototype.map.call(grid.querySelectorAll(".fav-item"), n => n.dataset.fav));
+
+    document.getElementById("favEditBtn").addEventListener("click", ev => {
+      favEditing = !favEditing;
+      wrap.classList.toggle("editing", favEditing);
+      ev.target.textContent = favEditing ? "Done" : "Edit favorites";
+    });
+    grid.addEventListener("click", ev => {
+      const btn = ev.target.closest("[data-fav-act]");
+      if(!btn) return;
+      const item = btn.closest(".fav-item");
+      const act = btn.dataset.favAct;
+      if(act === "up" && item.previousElementSibling) grid.insertBefore(item, item.previousElementSibling);
+      else if(act === "down" && item.nextElementSibling) grid.insertBefore(item.nextElementSibling, item);
+      else if(act === "remove"){ item.remove(); }
+      saveFromDom(); syncEmpty();
+      if(act === "remove") document.getElementById("favPanel").innerHTML = favPanelHtml();
+    });
+    document.getElementById("favPanel").addEventListener("click", ev => {
+      if(ev.target.id === "favAddBtn"){
+        const v = document.getElementById("favAddSel").value;
+        if(!v) return;
+        const favs = getFavs(); favs.push(v); saveFavs(favs);
+        renderMain();
+      } else if(ev.target.id === "favResetBtn"){
+        saveFavs(FAV_DEFAULT.slice());
+        renderMain();
+      }
+    });
+  }
+};
+
+</script>
+<script>
 /* ================= Sections & Navigation ================= */
 const SECTIONS = [
   { id:"favorites", title:"Favorites", items:["favorites"] },
@@ -2106,13 +2236,27 @@ function decorateCards(root){
     if(!card.querySelector('input[type="number"], .out-box')) return;
     const tools = document.createElement("div");
     tools.className = "card-tools";
-    tools.innerHTML = `<button type="button" data-act="copy" title="Copy inputs and results">Copy</button><button type="button" data-act="reset" title="Restore the example values">Reset</button><button type="button" data-act="clear" title="Empty all number fields">Clear</button>`;
+    let star = "";
+    if(activeCalc !== "favorites"){
+      const h2 = card.querySelector("h2");
+      const fid = h2 ? favIdForTitle(h2.textContent.trim()) : null;
+      if(fid){
+        card.dataset.favId = fid;
+        const on = getFavs().indexOf(fid) !== -1;
+        star = `<button type="button" data-act="star" title="${on ? "Remove from Favorites" : "Add to Favorites"}">${on ? "★ Favorite" : "☆ Favorite"}</button>`;
+      }
+    }
+    tools.innerHTML = star + `<button type="button" data-act="copy" title="Copy inputs and results">Copy</button><button type="button" data-act="reset" title="Restore the example values">Reset</button><button type="button" data-act="clear" title="Empty all number fields">Clear</button>`;
     card.insertBefore(tools, card.firstChild);
     tools.addEventListener("click", ev => {
       const btn = ev.target.closest("button");
       if(!btn) return;
       const act = btn.dataset.act;
-      if(act === "copy"){
+      if(act === "star"){
+        const nowOn = favToggle(card.dataset.favId);
+        btn.textContent = nowOn ? "★ Favorite" : "☆ Favorite";
+        btn.title = nowOn ? "Remove from Favorites" : "Add to Favorites";
+      } else if(act === "copy"){
         copyText(cardSummary(card)).then(() => flash(btn, "Copied"));
       } else if(act === "reset"){
         card.querySelectorAll('input[type="number"]').forEach(i => { i.value = i.defaultValue; i.dispatchEvent(new Event("input", {bubbles:true})); });
